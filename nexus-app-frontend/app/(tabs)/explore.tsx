@@ -1,10 +1,4 @@
 import Colors from "@/constants/Colors";
-import {
-  ALL_ARTISTS,
-  Artist,
-  ArtistEvent,
-  MOCK_EVENTS,
-} from "@/constants/MockData";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
@@ -16,38 +10,56 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  ActivityIndicator,
 } from "react-native";
 
 export default function ExploreScreen() {
   const router = useRouter();
   const themeColors = Colors.light;
+
+  // State management for search and results
   const [searchQuery, setSearchQuery] = useState("");
+  const [artistResult, setArtistResult] = useState<any>(null);
+  const [eventResults, setEventResults] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
 
-  // 1. Filter Artists based on Name
-  const matchedArtists = ALL_ARTISTS.filter((artist) =>
-    artist.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  // Manual search function triggered by Enter or Search icon
+  const handleSearch = async () => {
+    if (searchQuery.trim().length < 2) return;
 
-  // 2. Filter Events based on City, Country, or Artist Name
-  const matchedEvents = MOCK_EVENTS.filter(
-    (event) =>
-      event.city.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      event.country.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      event.artistName.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+    setIsLoading(true);
+    try {
+      // Fetch combined results (Artist + Events) from your backend
+      const response = await fetch(
+        `http://192.168.1.153:3000/api/search/all/${encodeURIComponent(
+          searchQuery
+        )}`
+      );
+      const data = await response.json();
 
-  // 3. Define what to render for each item type
-  const renderItem = ({ item }: { item: Artist | ArtistEvent }) => {
-    // Check if it's an Artist or an Event based on properties
-    if ("agency" in item) {
-      // Render Artist Row
+      // Update state with dynamic data from Ticketmaster
+      setArtistResult(data.artist);
+      setEventResults(data.events);
+    } catch (error) {
+      console.error("Search API failed:", error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Component to render each item (Artist Community or Event Ticket)
+  const renderItem = ({ item }: { item: any }) => {
+    if (item.type === "ARTIST") {
+      // Artist Row: Leads to the Community page
       return (
         <TouchableOpacity
+          activeOpacity={0.7}
           style={[styles.artistRow, { backgroundColor: themeColors.card }]}
           onPress={() =>
+            // Logic identical to HomeFeed
             router.push({
               pathname: "/artist/[id]",
-              params: { id: item.id, name: item.name },
+              params: { id: item.id, name: item.name, image: item.imageUrl },
             })
           }
         >
@@ -56,28 +68,21 @@ export default function ExploreScreen() {
             <Text style={[styles.artistName, { color: themeColors.text }]}>
               {item.name}
             </Text>
-            <Text style={styles.subtext}>
-              {item.agency} • Official Community
-            </Text>
+            <Text style={styles.communitySubtext}>Official Community</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color="#ccc" />
         </TouchableOpacity>
       );
     } else {
-      // Render Event Row
+      // Event Row: Leads to the Ticket Details page
       return (
         <TouchableOpacity
           style={[styles.eventRow, { backgroundColor: themeColors.card }]}
-          onPress={() =>
-            router.push({
-              pathname: "/event/[id]",
-              params: { id: item.id },
-            })
-          }
+          onPress={() => router.push(`/event/${item.id}`)}
         >
           <View style={styles.eventDateBox}>
             <Text style={[styles.eventDateText, { color: themeColors.tint }]}>
-              {item.date.split("-")[1]}/{item.date.split("-")[2]}
+              {item.date?.split("-")[1]}/{item.date?.split("-")[2]}
             </Text>
           </View>
           <View style={styles.infoContainer}>
@@ -88,69 +93,74 @@ export default function ExploreScreen() {
               {item.title}
             </Text>
             <Text style={styles.subtext}>
-              📍 {item.location}, {item.city}
+              📍 {item.venue}, {item.city}
             </Text>
           </View>
-          <View style={styles.artistTag}>
-            <Text style={styles.artistTagText}>{item.artistName}</Text>
+          <View style={styles.ticketTag}>
+            <Text style={styles.ticketTagText}>Tickets</Text>
           </View>
         </TouchableOpacity>
       );
     }
   };
 
+  // Combine artist and events into one list for FlatList
+  const combinedData = artistResult
+    ? [artistResult, ...eventResults]
+    : eventResults;
+
   return (
     <View
       style={[styles.container, { backgroundColor: themeColors.background }]}
     >
-      {/* Search Input Section */}
+      {/* Search Bar Section */}
       <View
         style={[styles.searchContainer, { backgroundColor: themeColors.card }]}
       >
-        <Ionicons
-          name="search"
-          size={20}
-          color="#888"
-          style={styles.searchIcon}
-        />
+        <TouchableOpacity onPress={handleSearch}>
+          <Ionicons
+            name="search"
+            size={20}
+            color="#888"
+            style={styles.searchIcon}
+          />
+        </TouchableOpacity>
         <TextInput
           style={[styles.searchInput, { color: themeColors.text }]}
-          placeholder="Search artists, cities, or countries..."
-          placeholderTextColor="#666"
+          placeholder="Search for artists or cities..."
+          placeholderTextColor="#999"
           value={searchQuery}
           onChangeText={setSearchQuery}
           clearButtonMode="while-editing"
+          returnKeyType="search" // Changes keyboard Enter to "Search"
+          onSubmitEditing={handleSearch} // Trigger search on Enter
         />
+        {isLoading && (
+          <ActivityIndicator size="small" color={themeColors.tint} />
+        )}
       </View>
 
-      {/* Combined Results List */}
       <FlatList
-        data={searchQuery ? [...matchedArtists, ...matchedEvents] : []}
+        data={combinedData}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
-        ListHeaderComponent={
-          searchQuery ? (
-            <Text style={styles.resultCount}>
-              Found {matchedArtists.length} artists and {matchedEvents.length}{" "}
-              events
+        contentContainerStyle={{ paddingHorizontal: 15, paddingBottom: 20 }}
+        ListEmptyComponent={
+          !isLoading && searchQuery ? (
+            <Text style={styles.noResultsText}>
+              No artists or events found.
             </Text>
-          ) : (
-            <View style={styles.placeholderContainer}>
-              <Ionicons name="map-outline" size={60} color="#ccc" />
-              <Text style={styles.placeholderText}>
-                Search for your favorite artist{"\n"}or a city to find events!
-              </Text>
-            </View>
-          )
+          ) : null
         }
-        contentContainerStyle={{ paddingHorizontal: 15 }}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
+  container: {
+    flex: 1,
+  },
   searchContainer: {
     flexDirection: "row",
     alignItems: "center",
@@ -163,19 +173,41 @@ const styles = StyleSheet.create({
     shadowRadius: 5,
     elevation: 2,
   },
-  searchIcon: { marginRight: 8 },
-  searchInput: { flex: 1, fontSize: 16 },
-  resultCount: { fontSize: 13, color: "#888", marginBottom: 15, marginLeft: 5 },
+  searchIcon: {
+    marginRight: 8,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 16,
+  },
   // Artist UI
   artistRow: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 10,
+    padding: 15,
+    borderRadius: 15,
+    marginBottom: 15,
+    elevation: 3,
+    shadowColor: "#000",
+    shadowOpacity: 0.1,
+    shadowRadius: 5,
   },
-  artistImage: { width: 45, height: 45, borderRadius: 22.5, marginRight: 12 },
-  artistName: { fontSize: 16, fontWeight: "bold" },
+  artistImage: {
+    width: 60,
+    height: 60,
+    borderRadius: 30, // Makes it a circle
+    marginRight: 15,
+  },
+  artistName: {
+    fontSize: 18,
+    fontWeight: "bold",
+  },
+  communitySubtext: {
+    fontSize: 13,
+    color: "#1877F2", // Brand Blue color
+    marginTop: 4,
+    fontWeight: "600",
+  },
   // Event UI
   eventRow: {
     flexDirection: "row",
@@ -184,26 +216,49 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginBottom: 10,
     borderLeftWidth: 4,
-    borderLeftColor: "#1877F2", // Visual cue for events
+    borderLeftColor: "#1877F2",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 1,
   },
-  eventDateBox: { width: 45, alignItems: "center", marginRight: 12 },
-  eventDateText: { fontSize: 14, fontWeight: "bold" },
-  eventTitle: { fontSize: 15, fontWeight: "600" },
-  subtext: { fontSize: 12, color: "#888", marginTop: 2 },
-  infoContainer: { flex: 1 },
-  artistTag: {
-    backgroundColor: "#f0f2f5",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+  eventDateBox: {
+    width: 50,
+    alignItems: "center",
+    marginRight: 15,
   },
-  artistTagText: { fontSize: 10, color: "#65676B", fontWeight: "bold" },
-  // Placeholder
-  placeholderContainer: { alignItems: "center", marginTop: 100 },
-  placeholderText: {
+  eventDateText: {
+    fontSize: 14,
+    fontWeight: "bold",
+  },
+  eventTitle: {
+    fontSize: 15,
+    fontWeight: "600",
+    marginBottom: 2,
+  },
+  subtext: {
+    fontSize: 13,
+    color: "#888",
+  },
+  infoContainer: {
+    flex: 1,
+  },
+  ticketTag: {
+    backgroundColor: "#E7F3FF",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  ticketTagText: {
+    fontSize: 11,
+    color: "#1877F2",
+    fontWeight: "bold",
+  },
+  noResultsText: {
     textAlign: "center",
     color: "#999",
-    marginTop: 15,
-    lineHeight: 20,
+    marginTop: 40,
+    fontSize: 15,
   },
 });

@@ -33,7 +33,7 @@ app.get("/api/events/:artistName", async (req, res) => {
 
   try {
     // Step 1: Check Redis Cache (using namespacing)
-    const cacheKey = `search:${artistName.toLowerCase()}`;
+    const cacheKey = `events:${artistName.toLowerCase()}`;
     const cachedData = await redisClient.get(cacheKey);
 
     if (cachedData) {
@@ -126,6 +126,90 @@ app.get("/api/events/details/:eventId", async (req, res) => {
   } catch (error) {
     console.error("Backend Error (Details):", error.message);
     res.status(500).json({ error: "Failed to fetch event details" });
+  }
+});
+
+// Universal Search: Fetch both artist info and event list in one call
+app.get("/api/search/all/:keyword", async (req, res) => {
+  const { keyword } = req.params;
+  const cacheKey = `search:${keyword.toLowerCase()}`;
+
+  try {
+    // 1. Check Redis cache to optimize API quota and response time
+    const cachedData = await redisClient.get(cacheKey);
+    if (cachedData) {
+      console.log(`Cache Hit for search: ${keyword}`);
+      return res.json(JSON.parse(cachedData));
+    }
+
+    console.log(`Cache Miss. Fetching from Ticketmaster for: ${keyword}`);
+
+    // 2. Parallel Fetch: Search for BOTH Artist and Events
+    const [artistRes, eventRes] = await Promise.all([
+      // Search for the performer (Attraction)
+      axios.get("https://app.ticketmaster.com/discovery/v2/attractions.json", {
+        params: { keyword, apikey: process.env.TICKETMASTER_KEY },
+      }),
+      // Search for the events
+      axios.get("https://app.ticketmaster.com/discovery/v2/events.json", {
+        params: {
+          keyword,
+          apikey: process.env.TICKETMASTER_KEY,
+          size: 20,
+          segmentName: "Music",
+        },
+      }),
+    ]);
+
+    // 3. Extract Artist Info (Always priority)
+    let artistInfo = null;
+    const attractions = artistRes.data._embedded?.attractions || [];
+
+    // Find exact or closest match using the Regex boundary logic
+    const matchedArtist = attractions.find((a) => {
+      const regex = new RegExp(`\\b${keyword.toLowerCase()}\\b`, "i");
+      return regex.test(a.name.toLowerCase());
+    });
+
+    if (matchedArtist) {
+      artistInfo = {
+        id: matchedArtist.id,
+        name: matchedArtist.name,
+        imageUrl:
+          matchedArtist.images?.find((img) => img.ratio === "16_9")?.url ||
+          matchedArtist.images[0]?.url,
+        agency: "Official Artist",
+        type: "ARTIST",
+      };
+    }
+
+    // 4. Extract and Filter Events (Could be empty)
+    const events = eventRes.data._embedded?.events || [];
+    const filteredEvents = events
+      .filter((event) => {
+        const eventAttractions = event._embedded?.attractions || [];
+        return eventAttractions.some((a) => {
+          const regex = new RegExp(`\\b${keyword.toLowerCase()}\\b`, "i");
+          return regex.test(a.name.toLowerCase());
+        });
+      })
+      .map((event) => ({
+        id: event.id,
+        title: event.name,
+        date: event.dates?.start?.localDate || "TBA",
+        venue: event._embedded?.venues?.[0]?.name || "TBA",
+        city: event._embedded?.venues?.[0]?.city?.name || "TBA",
+        type: "EVENT",
+      }));
+
+    const result = { artist: artistInfo, events: filteredEvents };
+
+    // 5. Cache and Return
+    await redisClient.setEx(cacheKey, 3600, JSON.stringify(result));
+    res.json(result);
+  } catch (error) {
+    console.error("Search Error:", error.message);
+    res.status(500).json({ error: "Search failed" });
   }
 });
 

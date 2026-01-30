@@ -17,7 +17,7 @@ import { getArtistEvents } from "../services/ticketmasterService";
 
 export default function ArtistPage() {
   const router = useRouter();
-  const { name } = useLocalSearchParams();
+  const { id, name, image } = useLocalSearchParams();
 
   // Force light theme colors for design
   const themeColors = Colors.light;
@@ -77,7 +77,7 @@ export default function ArtistPage() {
               showsHorizontalScrollIndicator={false}
               style={styles.eventList}
             >
-              {artistEvents.map((event) => (
+              {artistEvents?.map((event) => (
                 <TouchableOpacity
                   key={event.id}
                   style={styles.eventCard}
